@@ -13,6 +13,7 @@ run.json records it, so eval, report and export rebuild the same robot.
 This module stays free of mujoco and jax so the unit tests can import it.
 """
 
+import dataclasses
 from dataclasses import dataclass
 
 
@@ -72,6 +73,23 @@ class Robot:
     dsecond_table: tuple
     dthird_table: tuple
     leg_sign: tuple
+    # Standoffs under the base the robot lies on, (x, y, z of the base face
+    # they are screwed to) in the root frame, and their height and foot
+    # radius. Only the contact model (build_model.build_contact_spec) has
+    # them; training models do not.
+    standoffs: tuple = ()
+    standoff_height: float = 0.0
+    standoff_radius: float = 0.0
+    # The lever's physical folding stop (rad, magnitude) where it differs
+    # from the export's joint range: the export ends the range at the
+    # controller's limit, a robot without torque folds to the contact. Only
+    # the contact model uses it.
+    contact_lever_fold: float | None = None
+    # The hip's folding end (rad, magnitude) in the contact model, where the
+    # export's range ends short of the pose the robot lies in. The export's
+    # range ends at the CAD's stance envelope, not at a mechanical stop:
+    # the robot lies with its thighs nearly level, past it.
+    contact_hip_fold: float | None = None
 
 
 # The robot as built. Comments on the individual numbers:
@@ -236,7 +254,64 @@ LEGS_V627 = Robot(
     dthird_table=(-0.9088, -0.7601, -0.6007, -0.4262, -0.2298, 0.0, 0.2899),
     leg_sign=(-1.0, -1.0, 1.0, 1.0),
 )
-ROBOTS = {r.name: r for r in (WOJTEK, LEGS_V627)}
+# The v6.53 legs as built (mechanical team's production release of
+# 2026-11-18, tag v6.53 of their CAD), on the RMD-X8 motor cluster W5 (motor
+# brackets with printed saddle blocks) and the K4 ball foot: the robot as it
+# is assembled from the parts that arrived. Exported by
+# piesek_ws/tools/build_robot_v653.py, which takes everything but the parts
+# from legs_v627: the four-bar is v6.27's (link lengths 288.24 / 32.99 /
+# 41.82 / 290.95 mm, identical in the CAD's geometry.json), and so are the
+# joint names, axes, ranges, solver settings, stand pose, extension tables
+# and leg signs. Two things move with the parts:
+#   - the hip joint's origin in second_link, (0.063, 0, 0.0708) instead of
+#     (0.064, 0, 0.0668): the W5 cluster puts the leg 4 mm further out and
+#     the hip axis 1 mm closer to the body (osie_W5.csv);
+#   - the masses: every link from first_link (the cluster on the abduction
+#     motor) to sixth_link from the parts, the motors whole in the link that
+#     carries their housing. The body is legs_v627's 7.544 kg plus the
+#     cluster plates on the abduction motors. The export's model_diag.json
+#     lists every part and every assumption.
+#   foot_radius / foot_offset: the K4 foot is a 45 mm ball centred on the
+#     shin's S point, 25.5 mm out in the leg plane like the v6.27 pad
+#     (v6.27: a 20 mm sphere).
+#   total_mass: the export's total (body 7.793 kg + legs 13.002 kg).
+#   height_table: re-measured on the built model as v6.27's (2 s PD hold
+#     at kp 60 / kd 2 from home, piesek_ws/tools/sim_robot_v653/
+#     height_table.py, which gives v6.27's table within 2 mm): 4-9 mm lower
+#     than v6.27, the robot being 27 % heavier on the same gains; the
+#     extension offsets are v6.27's (same kinematics).
+#   leg_collision: v6.27's, but the abduction carrier's sphere sits on the
+#     RMD-X8 hip motor (98 mm across) instead of the stock motor.
+#   standoffs: the four 35 mm standoffs the robot lies on since 2026-10-23
+#     (mech/dodatki/nozka_35: a 5 deg cone, 11 mm foot). Their length was
+#     worked out on 2026-10-22 with the base's underside at the root
+#     origin (z = 0), the same basis here. (The stock base mesh, an older
+#     shell, has its flat underside at 7.6 mm.) Positions in x and y are
+#     ASSUMED at the corners of the free strip under the base until
+#     measured on the robot.
+#   contact_lever_fold: the v6.53 CAD's first contact of the shin with the
+#     thigh's stringer is at q2 = 16.75 deg, its stop 17.0 deg (check_v653,
+#     gate 24); the export's range starts at the controller's 18.0.
+#   contact_hip_fold: the export's hips end at 2.695 rad, the CAD's stance
+#     envelope, not a stop; opened to pi, the floor stops the leg first.
+LEGS_V653 = dataclasses.replace(
+    LEGS_V627,
+    name="legs_v653",
+    foot_radius=0.0225,
+    total_mass=20.795,
+    height_table=(0.164, 0.196, 0.229, 0.266, 0.301, 0.341, 0.379),
+    leg_collision=dict(
+        LEGS_V627.leg_collision,
+        second_link=dict(type="sphere", size=[0.049, 0, 0], pos=[0.063, 0, -0.0105]),
+    ),
+    standoffs=((0.12, 0.04, 0.0), (0.12, -0.04, 0.0),
+               (-0.12, 0.04, 0.0), (-0.12, -0.04, 0.0)),
+    standoff_height=0.035,
+    standoff_radius=0.0055,
+    contact_lever_fold=0.29670597,
+    contact_hip_fold=3.14159265,
+)
+ROBOTS = {r.name: r for r in (WOJTEK, LEGS_V627, LEGS_V653)}
 NAMES = tuple(ROBOTS)
 
 

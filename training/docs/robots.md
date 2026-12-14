@@ -88,7 +88,10 @@ block's mass is included in the thigh's inertial.
 | Generated viewing copy | `wojtek_view.xml` and `scene_view.xml` in the same directory |
 | Visual meshes | `ros/src/wojtek_description/meshes/<robot>/` |
 | Config group | `training/wojtek_rl/conf/robot/<robot>.yaml` |
-| URDF leg macro | `ros/src/wojtek_description/urdf/leg_v627.urdf.xacro` |
+| URDF leg macro (joints, shared by the v6.x variants) | `ros/src/wojtek_description/urdf/leg_v627.urdf.xacro` |
+| Generated URDF links of a later variant | `ros/src/wojtek_description/urdf/<robot>_links.urdf.xacro` |
+| Convex contact pieces and their list | `meshes/<robot>/collision/`, `mujoco/<robot>/collision.json` |
+| Generated contact model (CPU only) | `wojtek_contact.xml` and `scene_contact.xml` in the variant's directory |
 | ROS robot profile: legs, joint map, pinned policy, knee clamp | `ros/src/wojtek_policy/wojtek_policy/robots.py` |
 
 The stock robot keeps its original paths in `wojtek_description/mujoco/`. A
@@ -111,6 +114,18 @@ keeps names, joints, inertials, actuators, sensors, the loop-closure
 constraints and the CAD keyframe as exported. `build` then adds the primitive
 colliders, the PD servos and the `home` keyframe, as it does for the stock
 robot.
+
+`import-robot` also keeps what the training model leaves out. The collision
+meshes of the export go to `meshes/<robot>/collision/`, listed per body in
+`mujoco/<robot>/collision.json`. The export's URDF links go to
+`urdf/<robot>_links.urdf.xacro`, one generated macro per link. Each macro
+holds the inertial, the visual mesh and the collision meshes. When a
+collision list exists, `build` writes a third model, the contact model
+(`scene_contact.xml`). It is the built model with the exact outline in place
+of the primitives. Every leg body collides with its pieces, the base with
+its mesh, and the variant's standoffs are added. All of them pair with the
+floor only. CPU MuJoCo only: the ROS plant and pose studies load it, nothing
+trains on it.
 
 A new variant needs an entry in `robots.py` before it can be imported. A new
 export of an existing variant needs its `robots.py` numbers checked again. The
@@ -168,6 +183,83 @@ These solver measurements ran on CPU MuJoCo. The later training run below
 measured GPU training throughput. For a new machine/settings combination,
 `check --robot legs_v627 --gpu --backend warp` measures physics step rate and
 scales it by the timestep before comparing with the Go1 gate.
+
+## The robot as built (`legs_v653`, ROS profile `wojtek_v3`)
+
+The robot as it is assembled from the parts that arrived: the v6.53 legs
+(the mechanical team's production release of 2026-11-18, tag `v6.53` of
+their CAD), the RMD-X8 motor cluster W5 (motor brackets of 2 mm plate,
+printed saddle blocks) and the K4 ball foot. The four-bar is v6.27's: the
+link lengths in the CAD's `geometry.json` are identical (288.24, 32.99,
+41.82 and 290.95 mm), so the stand pose, extension tables, leg signs, solver
+settings, joint map, trick clips and policies are v6.27's. `wojtek_v3` runs
+`legs_v627` policies (`RobotProfile.also_runs`), and a test checks that the
+two URDFs have the same joints but two:
+
+- The hip joint's origin in `second_link` is (0.063, 0, 0.0708) instead of
+  (0.064, 0, 0.0668). The W5 cluster puts the leg 4 mm further out and the
+  hip axis 1 mm closer to the body (`osie_W5.csv` of the cluster). Its axis
+  and the drives' sense stay.
+- The lever folds to 17.0 deg, where the shin meets the thigh's stringer
+  (v6.53 CAD: first contact at 16.75 deg). The commanded limit is 18.0 deg;
+  v6.27's stop was 14.0.
+
+**Export.** `piesek_ws/tools/build_robot_v653.py` takes legs_v627's model
+as the template and replaces the parts. Every link from `first_link` (the
+cluster on the abduction motor) to `sixth_link` carries the parts that are
+bolted to it, motors included: the RMD-X8 of the hip in `second_link`, the
+one of the lever in `third_link`, whole, with the reflected rotor inertia
+left to the joints' armature. Masses are the parts' own: plates of EN
+AW-5754, prints as sliced (PETG, the slicer's infill, supports removed),
+bought parts from the BOM, the motors at 565 g from the datasheet spread over
+the maker's STEP. The body keeps legs_v627's 7.544 kg, the abduction motors
+in it, plus the cluster's plates on them. The export's `model_diag.json`
+lists every part, its mass, its source and every assumption. Visuals are the
+parts as modelled, not decimated; the contact piece of each link is the
+convex hull of its exact mesh, which is exact against a flat floor; the
+URDF's collision is the exact mesh. The rear cluster is the front one
+mirrored front to back; the rear leg is the front one moved back, all knees
+point backwards (`mech/NOGA_W_ROBOCIE.md`).
+
+| Link (one leg) | legs_v627 kg | legs_v653 kg |
+|---|---|---|
+| `second_link`: hip motor and bracket | 0.600 | 0.898 |
+| `third_link`: thigh, lever motor, cage | 1.090 | 1.723 |
+| `fourth_link`: lever | 0.102 | 0.093 |
+| `fifth_link`: rod | 0.079 | 0.177 |
+| `sixth_link`: shin and foot | 0.331 | 0.359 |
+| whole robot | 16.35 | 20.79 |
+
+The foot is a 45 mm ball centred on the shin's S point, 25.5 mm out in the
+leg plane (v6.27: a 20 mm sphere). The height table was measured again on
+the built model: the robot is 27 % heavier on the same gains and stands
+4-9 mm lower (0.341 m at home).
+
+**Folded pose.** The pose the robot lies in and zeroes in follows the
+owner's construction of 2026-10-22: shin folded to its stop, legs parallel,
+each folded leg swung at the unpowered hip until it rests on the floor. On
+the contact model (`piesek_ws/tools/lying_v653.py`) the shin lies flat,
+within 0.5 mm of the floor over 224 mm of its length, at hip 2.948 rad, the
+body 38.7 mm above the floor. The 35 mm standoffs hang 3.7 mm clear, so the
+robot lies on its shins and the standoffs' placement does not move the pose.
+Their x and y in `robots.py` are assumed until measured. The lever's stop
+and the hip angle lying are numbers from the model; measure both on the
+robot before trusting the zeroing.
+
+The export's hip range ends at 2.695 rad, the CAD's stance envelope, not a
+stop. The contact model opens the hip to pi, and the floor stops the leg
+first.
+
+**ROS simulation**, `robot:=wojtek_v3 boot_pose:=folded`, on the contact
+model:
+
+| Step | Result |
+|---|---|
+| Plant start, lying | base 36 mm above the floor, 0.038 rad from the folded pose |
+| `zero` | 0.024 rad correction |
+| `stand_up` | 0.336 m |
+| `arm`, 8 s at 0.4 m/s with `wojtek_v2-quiet-locomotion` | 2.05 m, 0.15 m to the side, no fall |
+| `lie_down` | base 35 mm |
 
 ## First trained policy
 
@@ -314,7 +406,8 @@ by hand (`ros/hw_tests/signcheck/README.md`). Do that before the first
 torque on any new legs: no simulation can tell which way a drive turns.
 
 `real.launch.py`, `robot.launch.py` and `sim.launch.py` take `robot:=wojtek`,
-the default, or `robot:=wojtek_v2`. The profile sets the xacro `legs`, the joint
+the default, `robot:=wojtek_v2` (v6.27/v6.37a legs) or `robot:=wojtek_v3`
+(the robot as built, v6.53 legs, see above; its plant loads the contact model). The profile sets the xacro `legs`, the joint
 map, `clamp_knee`, and the default policy when no `policy:=` is given. With
 `robot:=wojtek_v2` a MuJoCo plant loads
 `wojtek_description/mujoco/legs_v627/scene_mjx.xml`, which has no props.

@@ -137,6 +137,47 @@ V627_CTRL_HIGH = np.array([
     3.1416, 2.95, 2.83267,
 ])
 
+# The v6.53 legs as built (with the RMD-X8 cluster W5 and the K4 ball
+# foot): the v6.27 four-bar with other parts (link lengths identical in the
+# CAD), so home, the envelope's lever extension and the passive table are
+# v6.27's. The folded pose, in which the robot lies unpowered and zeroes
+# its encoders, is not:
+#   - the lever folds to its stop, 17.0 deg (v6.53 CAD, check_v653 gate 24:
+#     the shin's outer plate meets the thigh's upper stringer at 16.75 deg;
+#     the controller limit is 18.0), against 14.0 on v6.27;
+#   - the hips come from the contact model (the exact outline of every part,
+#     training/wojtek_rl/build_model.build_contact_spec): abduction 0, lever
+#     on its stop, each folded leg swung at the unpowered hip until it rests.
+#     It rests with the shin flat on the floor (within 0.5 mm from 32 mm
+#     before the ball's end to 192 mm towards the knee) at hip 2.948 rad,
+#     the body 38.7 mm above the floor. The 35 mm standoffs hang 3.7 mm
+#     clear (with the base underside at the root origin), so they carry
+#     nothing and their exact placement does not move this pose. Computed
+#     2026-12-08, piesek_ws/tools/lying_v653.py. To be checked on the robot
+#     before it is trusted for zeroing: the lever's stop angle and the hip
+#     angle lying (both by inclinometer against the base).
+V653_FOLDED_CTRL = np.array([
+    0.0, -2.948, -0.29670597,
+    0.0, -2.948, -0.29670597,
+    0.0, 2.948, 0.29670597,
+    0.0, 2.948, 0.29670597,
+])
+# v6.27's envelope with the hips opened past the folded pose and the lever's
+# folding end at the v6.53 stop.
+V653_CTRL_LOW = np.array([
+    -3.1416, -3.0, -2.83267,
+    -3.1416, -3.0, -2.83267,
+    -3.1416, 1.53589, 0.29670597,
+    -3.1416, 1.53589, 0.29670597,
+])
+V653_CTRL_HIGH = np.array([
+    3.1416, -1.53589, -0.29670597,
+    3.1416, -1.53589, -0.29670597,
+    3.1416, 3.0, 2.83267,
+    3.1416, 3.0, 2.83267,
+])
+
+
 # Passive four-bar joints of the v6.27 legs as a function of the lever
 # (third) joint of the same leg, MuJoCo (policy) convention on both sides:
 # real_io converts through the robot's joint map (joint_map_v627.yaml flips
@@ -229,7 +270,19 @@ def for_robot(training_robot: str, folded_knee_rad: float = None) -> RobotPoses:
             passive_constant=dict(V627_PASSIVE_CONSTANT),
             passive_convention="mjc",
         )
+    if training_robot == "legs_v653":
+        return RobotPoses(
+            training_robot="legs_v653",
+            home_ctrl=V627_HOME_CTRL.copy(),
+            folded_ctrl=V653_FOLDED_CTRL.copy(),
+            ctrl_low=V653_CTRL_LOW.copy(),
+            ctrl_high=V653_CTRL_HIGH.copy(),
+            passive_from_driver=dict(V627_PASSIVE_FROM_LEVER),
+            passive_driver="third_joint",
+            passive_constant=dict(V627_PASSIVE_CONSTANT),
+            passive_convention="mjc",
+        )
     raise ValueError(
         f"no poses for training robot {training_robot!r} "
-        "(known: 'wojtek', 'legs_v627')"
+        "(known: 'wojtek', 'legs_v627', 'legs_v653')"
     )

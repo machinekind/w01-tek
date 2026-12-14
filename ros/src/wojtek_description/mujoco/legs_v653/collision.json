@@ -1,0 +1,68 @@
+{
+ "root": [
+  "col_stojan0root_rear_left_0.stl",
+  "col_stojan0root_rear_right_0.stl",
+  "col_stojan0root_front_right_0.stl",
+  "col_stojan0root_front_left_0.stl"
+ ],
+ "rear_left_second_link": [
+  "col_stojanA_rear_left_0.stl"
+ ],
+ "rear_left_third_link": [
+  "col_udo_rear_left_0.stl"
+ ],
+ "rear_left_fourth_link": [
+  "col_dzwignia_B_0.stl"
+ ],
+ "rear_left_fifth_link": [
+  "col_wodzik_B_0.stl"
+ ],
+ "rear_left_sixth_link": [
+  "col_golen_B_0.stl"
+ ],
+ "rear_right_second_link": [
+  "col_stojanA_rear_right_0.stl"
+ ],
+ "rear_right_third_link": [
+  "col_udo_rear_right_0.stl"
+ ],
+ "rear_right_fourth_link": [
+  "col_dzwignia_A_0.stl"
+ ],
+ "rear_right_fifth_link": [
+  "col_wodzik_A_0.stl"
+ ],
+ "rear_right_sixth_link": [
+  "col_golen_A_0.stl"
+ ],
+ "front_right_second_link": [
+  "col_stojanA_front_right_0.stl"
+ ],
+ "front_right_third_link": [
+  "col_udo_front_right_0.stl"
+ ],
+ "front_right_fourth_link": [
+  "col_dzwignia_A_0.stl"
+ ],
+ "front_right_fifth_link": [
+  "col_wodzik_A_0.stl"
+ ],
+ "front_right_sixth_link": [
+  "col_golen_A_0.stl"
+ ],
+ "front_left_second_link": [
+  "col_stojanA_front_left_0.stl"
+ ],
+ "front_left_third_link": [
+  "col_udo_front_left_0.stl"
+ ],
+ "front_left_fourth_link": [
+  "col_dzwignia_B_0.stl"
+ ],
+ "front_left_fifth_link": [
+  "col_wodzik_B_0.stl"
+ ],
+ "front_left_sixth_link": [
+  "col_golen_B_0.stl"
+ ]
+}

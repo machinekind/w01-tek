@@ -23,6 +23,20 @@ build_contract() refuses to export when it meets a key it does not know --
 that error is the point: a new env option with deploy implications must be
 added here (and, if needed, to the runtime) before a policy trained with it
 can ship.
+
+The contract also carries an additive "units" block: the physical unit of
+every numeric field -- per observation component (including normalized/
+dimensionless ones and the ordered command components), the command box
+bounds and fill, joint targets/anchor/scale/bounds, the height tables, the
+normalized 12/24-vector actions, the optional torque head, the PD config
+and the control timing -- so a consumer holding only policy_meta.json and
+policy.npz can interpret the numbers without the training code. Additive
+means schema_version stays 2 and no existing key, value or ordering
+changes: runtimes written before this block simply ignore it, and its
+absence on an older schema-2 export is not an error. The units are read
+from the actual catalog definitions (base.py / env.py); an actor component
+with no unit defined here is a hard export error -- the contract ships no
+silent defaults.
 """
 
 import numpy as np
@@ -101,8 +115,16 @@ TRAINING_ONLY_KEYS = {
 }
 
 # Sub-keys of `command` that define the trained command box (contract) vs
-# the sampling curriculum (training only).
-COMMAND_BOX_KEYS = ("vx", "vy", "wz", "height")
+# the sampling curriculum (training only). One entry per command dimension,
+# in vector order: the config key, the physical name of the component and
+# its unit in the command obs, in command_low/-high and in command_fill.
+COMMAND_COMPONENTS = (
+    ("vx", "forward", "m/s"),
+    ("vy", "lateral", "m/s"),
+    ("wz", "yaw_rate", "rad/s"),
+    ("height", "standing_height", "m"),
+)
+COMMAND_BOX_KEYS = tuple(k for k, _, _ in COMMAND_COMPONENTS)
 COMMAND_TRAINING_KEYS = {
     "resample_steps",
     "zero_prob",
@@ -130,6 +152,105 @@ COMMAND_TRAINING_KEYS = {
     # chain on flat rows -- pure sampling emphasis, box untouched.
     "pure_wz_sticky",
 }
+
+
+# Per-component units of the observation catalog, taken from the actual
+# definitions in base.WojtekEnv._obs_catalog / WojtekJoystickEnv._obs_catalog
+# (env.py), not from convention. "dimensionless" marks normalized signals:
+# raw network outputs, unit vectors, nominal ratios, 0/1 indicators and
+# trigonometric pairs. Components whose vector mixes per-element units
+# ("command", "proprio_history") are spelled out element-wise by
+# _component_units. An actor component missing here fails the export --
+# the units block ships no silent defaults.
+OBS_UNITS = {
+    # "angular-velocity" sensor: base angular rate.
+    "gyro": "rad/s",
+    # The unit vector [0, 0, -1] rotated into the base frame: a direction,
+    # not an acceleration; reads -1 on z when upright.
+    "gravity": "dimensionless",
+    # Actuated-joint qpos minus home_ctrl (plus the trained encoder offset):
+    # joint angles relative to the home pose.
+    "joint_pos": "rad",
+    # Actuated-joint qvel: joint angular rates.
+    "joint_vel": "rad/s",
+    # Raw (pre-filter) MLP action of the previous step, always the 12
+    # position dims even with the torque head on (env.py keeps last_act
+    # 12-wide): tanh-bounded normalized output in [-1, 1].
+    "last_act": "dimensionless",
+    # cos/sin pairs of the leg gait clock. Exporting a phase-observing
+    # policy is blocked regardless (see build_contract).
+    "phase": "dimensionless",
+    # Privileged sim-only signals; listed so a preset cannot add one to
+    # the actor unlabelled. Base linear velocity in the body frame.
+    "linvel": "m/s",
+    # Base height above the (terrain) ground: metres.
+    "base_height": "m",
+    # Actuator output force/torque; on these position drives, Newton-metres.
+    "actuator_force": "N*m",
+    # 0/1 per-foot contact indicator (height-lookup based).
+    "foot_contact": "dimensionless",
+    # Sliding-friction coefficient mu of the foot geoms: dimensionless.
+    "foot_friction": "dimensionless",
+    # Environment factors normalized by the nominal model (scale-around-1
+    # ratios and CoM offsets): dimensionless.
+    "env_factors": "dimensionless",
+    # Terrain height relative to the scan reference z, clipped to
+    # +-height_scan.clip: metres.
+    "height_scan": "m",
+    # The same scan before sensor corruption: metres.
+    "height_scan_clean": "m",
+}
+
+# Slot order inside one proprio_history frame (env.py _get_obs: the frame
+# is joint_pos + joint_vel + last_act, frames stored oldest first, newest
+# last). Widths are read from the live catalog, never assumed.
+_PROPRIO_SLOTS = ("joint_pos", "joint_vel", "last_act")
+
+
+def _component_units(name: str, width: int, catalog: dict):
+    """Units for one actor observation component of the given width.
+
+    Returns a unit string for uniform components, an element-ordered list
+    for the command vector, and a frame/slot description for the mixed-unit
+    proprio history. Unknown component names raise: the contract must not
+    guess a unit for a signal it does not know.
+    """
+    if name == "command":
+        if width != len(COMMAND_COMPONENTS):
+            raise ValueError(
+                f"command obs width {width} != {len(COMMAND_COMPONENTS)} "
+                "command components defined by COMMAND_COMPONENTS"
+            )
+        return [
+            {"component": label, "key": key, "unit": unit}
+            for key, label, unit in COMMAND_COMPONENTS
+        ]
+    if name == "proprio_history":
+        slot_widths = [int(np.asarray(catalog[s]).shape[0]) for s in _PROPRIO_SLOTS]
+        frame_width = sum(slot_widths)
+        if frame_width <= 0 or width % frame_width:
+            raise ValueError(
+                f"proprio_history width {width} is not a whole number of "
+                f"{frame_width}-wide joint_pos+joint_vel+last_act frames"
+            )
+        return {
+            "mixed": True,
+            "frames": width // frame_width,
+            "frame_order": "oldest frame first, newest last",
+            "slots": [
+                {"component": slot, "width": w, "unit": OBS_UNITS[slot]}
+                for slot, w in zip(_PROPRIO_SLOTS, slot_widths)
+            ],
+        }
+    if name not in OBS_UNITS:
+        raise ValueError(
+            f"observation component {name!r} has no unit definition in "
+            "wojtek_rl/deploy_contract.py (OBS_UNITS; 'command' and "
+            "'proprio_history' are resolved by _component_units) -- add "
+            "its unit from the catalog definition before exporting; the "
+            "contract ships no silent default"
+        )
+    return OBS_UNITS[name]
 
 
 def check_config_covered(env_config: dict) -> None:
@@ -243,6 +364,86 @@ def build_contract(env, run: dict, checkpoint: str = "") -> dict:
     kp = float(m.actuator_gainprm[0, 0])
     kd = float(-m.actuator_biasprm[0, 2])
 
+    # Additive units block: every numeric contract field and every actual
+    # actor observation, down to the ordered command components and the
+    # units of the box bounds and fill. Nothing above changes; this dict is
+    # appended, so older schema-2 readers keep working untouched.
+    tau_ff_enabled = bool(getattr(env, "_tau_ff_enabled", False))
+    command_units = [unit for _, _, unit in COMMAND_COMPONENTS]
+    units = {
+        # One entry per obs_layout component (keys match obs_layout names;
+        # widths there disambiguate), from the live catalog.
+        "obs": {n: _component_units(n, w, catalog) for n, w in layout},
+        # All twelve actuators are position drives on joint axes, so every
+        # joint-angle vector is radians; action_scale converts the
+        # dimensionless filtered action onto that scale.
+        "joints": {
+            "home_ctrl": "rad",
+            "anchor_ctrl": "rad",
+            "action_scale": "rad per unit of normalized action",
+            "target_low": "rad",
+            "target_high": "rad",
+            "ctrl_low": "rad",
+            "ctrl_high": "rad",
+            # rad on legs that have the angle; the contract value is null
+            # on legs that do not (then clamp_knee is refused).
+            "knee_singularity": "rad",
+        },
+        # The action vector itself is normalized network output; how wide
+        # it is and what each half means (12 position commands, plus 12
+        # torque commands only when the tau_ff head is on).
+        "actions": {
+            "normalized": (
+                "dimensionless, tanh-bounded in [-1, 1]; the first 12 "
+                "components are position commands applied as joint targets "
+                "(rad) = anchor_ctrl + action_scale * filtered"
+            ),
+            "tau_ff_torque": (
+                "components 12..23 (action_size 24): dimensionless, mapped "
+                "to N*m by tau_ff.scale and clipped to +-tau_ff.scale, "
+                "applied on top of the PD servo"
+                if tau_ff_enabled
+                else "absent: tau_ff.enable is false, action_size is 12 "
+                "and the whole action vector is position commands"
+            ),
+            "action_filter": (
+                "dimensionless EMA coefficient applied to the normalized "
+                "action each control step"
+            ),
+        },
+        # command_low/-high use the component order of the command obs;
+        # command_fill covers only the dims after (vx, vy, wz) that the
+        # runtime fills with the box midpoint (here: the height).
+        "command": {
+            "components": [
+                {"key": k, "name": n, "unit": u}
+                for k, n, u in COMMAND_COMPONENTS
+            ],
+            "command_low": list(command_units),
+            "command_high": list(command_units),
+            "command_fill": command_units[3:],
+        },
+        # Height -> leg-joint-angle mapping used to re-anchor live-height
+        # commands: commanded standing heights in metres against joint
+        # offsets in radians, per second/third joint, with the per-leg
+        # direction sign (variant legs only).
+        "height_table": {
+            key: unit
+            for key, unit in (
+                ("heights", "m"),
+                ("dsecond", "rad"),
+                ("dthird", "rad"),
+                ("leg_sign", "dimensionless per-leg direction (+-1)"),
+            )
+            if key in height_table
+        },
+        "timing": {"ctrl_dt": "s"},
+        # The PD servo the policy trained against: torque (N*m) from an
+        # angle error (rad) and a rate (rad/s).
+        "pd": {"kp": "N*m/rad", "kd": "N*m*s/rad", "max_torque": "N*m"},
+        "tau_ff": {"scale": "N*m per unit of normalized torque action"},
+    }
+
     return {
         "schema_version": SCHEMA_VERSION,
         "run_name": run["run_name"],
@@ -286,10 +487,13 @@ def build_contract(env, run: dict, checkpoint: str = "") -> dict:
         # on top of the PD servo (MD80 impedance-mode torque_ff), clamped
         # separately from the servo's max_torque.
         "tau_ff": {
-            "enable": bool(getattr(env, "_tau_ff_enabled", False)),
+            "enable": tau_ff_enabled,
             "scale": float(
-                env._config.tau_ff.scale
-                if getattr(env, "_tau_ff_enabled", False) else 0.0
+                env._config.tau_ff.scale if tau_ff_enabled else 0.0
             ),
         },
+        # Additive schema-2 block (see module docstring): units of every
+        # numeric field above, keyed to match. Readers from before this
+        # block ignore it; its absence means a pre-units schema-2 export.
+        "units": units,
     }

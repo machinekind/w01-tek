@@ -45,9 +45,40 @@ stand/lie ramps, walking, command expiry and cancellation. A short pipeline
 check may export successfully and still fall immediately; keep it in simulation.
 
 The exported contract carries gains, torque cap, limits, observation layout,
-control timing and robot identity. The launch reads these values. A manual
-override changes the plant the policy sees, so record and evaluate it explicitly.
-Do not edit weights or metadata to bypass a compatibility rejection.
+control timing and robot identity, and — since schema 2's additive `units`
+block — the physical unit of every number in it. The launch reads these values.
+A manual override changes the plant the policy sees, so record and evaluate it
+explicitly. Do not edit weights or metadata to bypass a compatibility rejection.
+
+## Read the contract's units
+
+A policy consumer holding only `policy_meta.json` and `policy.npz` can
+interpret the numbers without the training code: the top-level `units` object
+describes the unit of every numeric contract field.
+
+- `units.obs`: one entry per `obs_layout` component. Uniform components carry a
+  unit string (`"rad/s"`, `"m"`, `"N*m"`, …); normalized signals are explicitly
+  `"dimensionless"`; `command` is an ordered per-component list (forward m/s,
+  lateral m/s, yaw rate rad/s, standing height m); the mixed-unit
+  `proprio_history` carries its frame count, frame order and per-slot units.
+- `units.command`: the same command component order, applied to `command_low`,
+  `command_high` and `command_fill` (fill covers the dims past `vx/vy/wz`).
+- `units.joints`: radians for `home_ctrl`, `anchor_ctrl`, the target and ctrl
+  bounds and `knee_singularity`; `action_scale` in rad per unit of normalized
+  action.
+- `units.actions`: the action vector is the dimensionless tanh-bounded network
+  output — 12 position components, or 24 (position + torque) with the
+  feed-forward head; `units.tau_ff` and `units.pd` give the torque mappings
+  (N·m, N·m/rad, N·m·s/rad), `units.height_table` the metre-to-radian standing
+  height tables, `units.timing` the control period in seconds.
+
+Backwards compatibility: the block is additive. `schema_version` stays 2, no
+existing key, value or ordering changes, runtimes written before it simply
+ignore it, and its absence marks a pre-units schema-2 export — not an error.
+The reverse direction is strict: exporting a policy whose actor observes a
+component with no unit defined in `wojtek_rl/deploy_contract.py` fails rather
+than shipping a silent default, so a new observation must be classified and
+given its unit before a policy using it can ship.
 
 ## Publish a keeper
 

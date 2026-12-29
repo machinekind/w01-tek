@@ -54,23 +54,39 @@ explicitly. Do not edit weights or metadata to bypass a compatibility rejection.
 
 A policy consumer holding only `policy_meta.json` and `policy.npz` can
 interpret the numbers without the training code: the top-level `units` object
-describes the unit of every numeric contract field.
+describes the unit of every numeric contract field. Unit values are simple
+machine-readable strings (`rad`, `rad/s`, `m`, `m/s`, `N*m`, `N*m/rad`,
+`N*m*s/rad`, `s`, `dimensionless`); mixed vectors carry ordered
+`{name, width, unit}` segments instead of a single claim. The meanings live
+here, not in the payload.
 
-- `units.obs`: one entry per `obs_layout` component. Uniform components carry a
-  unit string (`"rad/s"`, `"m"`, `"N*m"`, …); normalized signals are explicitly
-  `"dimensionless"`; `command` is an ordered per-component list (forward m/s,
-  lateral m/s, yaw rate rad/s, standing height m); the mixed-unit
-  `proprio_history` carries its frame count, frame order and per-slot units.
-- `units.command`: the same command component order, applied to `command_low`,
-  `command_high` and `command_fill` (fill covers the dims past `vx/vy/wz`).
-- `units.joints`: radians for `home_ctrl`, `anchor_ctrl`, the target and ctrl
-  bounds and `knee_singularity`; `action_scale` in rad per unit of normalized
-  action.
-- `units.actions`: the action vector is the dimensionless tanh-bounded network
-  output — 12 position components, or 24 (position + torque) with the
-  feed-forward head; `units.tau_ff` and `units.pd` give the torque mappings
-  (N·m, N·m/rad, N·m·s/rad), `units.height_table` the metre-to-radian standing
-  height tables, `units.timing` the control period in seconds.
+- `units.obs`: one entry per `obs_layout` component — a unit string for
+  uniform components (normalized signals like `gravity`, `last_act` or
+  `foot_contact` are explicitly `dimensionless`), an element-ordered unit
+  list for `command`, and segments for the mixed `proprio_history` (frames
+  of joint_pos rad + joint_vel rad/s + last_act dimensionless, oldest frame
+  first) and `env_factors` (per-actuator nominal ratios and the foot
+  friction coefficients, dimensionless, ending with three `ipos_offset`
+  body-CoM entries in metres).
+- `units.command`: the command vector's single descriptor — ordered
+  `components` (key, name, unit: forward m/s, lateral m/s, yaw rate rad/s,
+  standing height m) plus the same ordered unit lists for `command_low`,
+  `command_high` and `command_fill` (fill covers the dims past `vx/vy/wz`,
+  i.e. the height).
+- `units.joints`: `home_ctrl`, `anchor_ctrl`, `action_scale`, the target
+  and ctrl bounds and `knee_singularity` in radians; `action_scale` is the
+  radian offset per unit of (dimensionless) filtered action.
+- `units.actions`: segments of the action vector — `position` (12,
+  dimensionless, tanh-bounded; joint targets in rad are `anchor_ctrl +
+  action_scale * filtered`), plus `torque` (12, dimensionless) only when
+  the tau_ff head is on. `tau_ff.scale` maps it to N·m (clipped to
+  +-scale, applied on top of the PD servo); `action_filter` is a
+  dimensionless EMA coefficient.
+- `units.height_table`: commanded `heights` in metres against `dsecond`/
+  `dthird` joint offsets in radians; `leg_sign` (variant legs only) is a
+  dimensionless per-leg direction, +-1.
+- `units.pd`, `units.timing`: the trained-against servo — kp N·m/rad, kd
+  N·m·s/rad, max_torque N·m — and the control period in seconds.
 
 Backwards compatibility: the block is additive. `schema_version` stays 2, no
 existing key, value or ordering changes, runtimes written before it simply
